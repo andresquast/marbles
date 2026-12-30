@@ -103,7 +103,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testQuestionListReadsOnlyBullets() {
-        XCTAssertEqual(Question.list("# Ale\r\n\n- First?\nnote\n  - Second?\n- \n").map(\.text), ["First?", "Second?"])
+        XCTAssertEqual(Question.list("# Intake\r\n\n- First?\nnote\n  - Second?\n- \n").map(\.text), ["First?", "Second?"])
     }
 
     func testAnswersRunUntilTheNextQuestionAndSurviveSaving() throws {
