@@ -39,17 +39,19 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Theme.paper)
+            .background(Theme.canvas)
         }
-        .tint(Theme.cobalt)
+        .tint(Theme.accent)
         // Kept here so the window list stays fresh for the record shortcut on every screen.
         .task(id: model.inPerson) { await model.refreshSources() }
+        .onAppear { model.refreshQuestionLists() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)
             .merge(with: NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification))
             .receive(on: RunLoop.main)) { _ in
             Task { await model.refreshSources() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshQuestionLists()
             Task { await model.refreshSources() }
         }
     }
@@ -62,14 +64,15 @@ struct ContentView: View {
             Label(recording ? "Recording \(Transcript.stamp(model.elapsed))" : "New recording",
                   systemImage: recording ? "record.circle.fill" : "plus")
                 .monospacedDigit()
+                .foregroundStyle(recording ? Theme.record : Color.primary)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(PillButton(color: recording ? Theme.cherry : Theme.cobalt, filled: true))
+        .controlSize(.large)
     }
 
     private var banner: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Image(systemName: Icon.warning).foregroundStyle(Theme.amber)
+            Image(systemName: Icon.warning).foregroundStyle(Theme.warning)
             Text(model.message).lineLimit(4).textSelection(.enabled)
             Spacer(minLength: Space.l)
             if model.message.contains("Audio Recording") || model.message.contains("access is off") {
@@ -81,7 +84,7 @@ struct ContentView: View {
             }
             Button("Dismiss") { model.message = "" }
         }
-        .card(padding: Space.m)
+        .panel(padding: Space.m)
         .frame(maxWidth: Metric.column)
         .padding(.horizontal, Space.xxl)
         .padding(.top, Space.l)
@@ -118,13 +121,8 @@ struct NewRecording: View {
 
     private var form: some View {
         Stage {
-            HStack(spacing: Space.l) {
-                Marble(size: 52, swirl: true)
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("Ready when you are").display(.title)
-                    Text("Recorded and transcribed on this Mac.").foregroundStyle(.secondary)
-                }
-            }
+            Text("New recording").font(.title2.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: Space.m) {
                 MeetingTypeSwitch(inPerson: $model.inPerson)
                 TextField(model.suggestedTitle ?? "Meeting name", text: $model.title)
@@ -166,6 +164,12 @@ struct NewRecording: View {
                             if model.microphoneMissing { Text("Saved mic (not connected)").tag(model.microphoneID) }
                         }
                     }
+                    Field(label: "Questions") {
+                        Picker("Questions", selection: $model.questionList) {
+                            Text("None").tag("")
+                            ForEach(model.questionLists, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
                     Field(label: "Language") {
                         Picker("Language", selection: $model.multilingual) {
                             Text("English").tag(false)
@@ -184,7 +188,6 @@ struct NewRecording: View {
                 Toggle("Delete audio after transcribing", isOn: $model.deleteAudio)
                 Toggle("Everyone present agrees to be recorded", isOn: $model.consent)
             }
-            .card(padding: Space.l)
         }
     }
 
@@ -195,7 +198,9 @@ struct NewRecording: View {
             } label: {
                 Label("Start recording", systemImage: "record.circle").frame(maxWidth: .infinity)
             }
-            .buttonStyle(PillButton(color: Theme.cherry, filled: true, large: true))
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.record)
+            .controlSize(.large)
             .disabled(!model.consent || model.working || (!model.inPerson && model.windowID == 0))
             if model.working {
                 HStack(spacing: Space.s) {
@@ -218,53 +223,94 @@ struct NewRecording: View {
 struct LiveRecording: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var shortcuts = Shortcuts.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     private var inPerson: Bool { model.recording?.session.isInPerson ?? false }
 
     var body: some View {
         Stage {
-            VStack(spacing: Space.s) {
-                Marble(color: Theme.cherry, size: 76)
-                    .scaleEffect(pulse ? 1.08 : 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulse)
-                    .onAppear { pulse = !reduceMotion }
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.s) {
+                    Dot(color: Theme.record)
+                    Text("Recording").font(.caption.weight(.semibold)).foregroundStyle(Theme.record)
+                }
                 Text(Transcript.stamp(model.elapsed))
-                    .font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
-                Text("Recording \(model.recording?.session.title ?? "")")
-                    .foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 40, weight: .medium).monospacedDigit())
+                Text(model.recording?.session.title ?? "").foregroundStyle(.secondary).lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            checklist
             VStack(alignment: .leading, spacing: Space.m) {
                 if inPerson {
-                    meter("Room", model.youLevel, Theme.cobalt)
+                    meter("Room", model.youLevel, Theme.accent)
                     CameraPreview(session: model.camera.session)
                         .aspectRatio(4 / 3, contentMode: .fit)
                         .hairline()
                     CameraPicker(model: model)
                         .onChange(of: model.cameraID) { Task { await model.startCamera() } }
                 } else {
-                    meter("You", model.youLevel, Theme.cobalt)
-                    meter("Others", model.othersLevel, Theme.amber)
+                    meter("You", model.youLevel, Theme.accent)
+                    meter("Others", model.othersLevel, Theme.speaker("Speaker 1"))
                 }
                 if !model.silenceWarning.isEmpty { Notice(text: model.silenceWarning, kind: .warning) }
             }
-            .card()
+            .panel()
             Button {
                 Task { await model.takeScreenshot() }
             } label: {
                 Label("\(inPerson ? "Take photo" : "Screenshot")  \(shortcuts.label(.screenshot))", systemImage: Icon.shot(inPerson: inPerson))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(PillButton(large: true))
+            .controlSize(.large)
             Button {
                 Task { await model.stop() }
             } label: {
                 Label("Stop and transcribe", systemImage: "stop.fill").frame(maxWidth: .infinity)
             }
-            .buttonStyle(PillButton(color: Theme.cherry, filled: true, large: true))
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.record)
+            .controlSize(.large)
             .disabled(model.working)
             shots
+        }
+    }
+
+    @ViewBuilder private var checklist: some View {
+        let questions = model.recording?.session.questions ?? []
+        if !model.questionLists.isEmpty {
+            VStack(alignment: .leading, spacing: Space.m) {
+                HStack {
+                    Text("Questions").font(.headline)
+                    Spacer()
+                    if questions.contains(where: { $0.asked != nil }) {
+                        Text("\(questions.filter { $0.asked != nil }.count) of \(questions.count) asked")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    } else {
+                        Picker("Question list", selection: Binding(
+                            get: { questions.isEmpty ? "" : model.questionList },
+                            set: { model.useQuestions($0) })) {
+                            Text("None").tag("")
+                            ForEach(model.questionLists, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                    Button { model.toggleAsked(index) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                            Image(systemName: question.asked == nil ? "circle" : "checkmark.circle.fill")
+                            Text(question.text)
+                                .foregroundStyle(question.asked == nil ? Color.primary : Color.secondary)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(question.asked == nil ? "Mark as asked" : "Clear the mark")
+                }
+            }
+            .panel()
         }
     }
 
@@ -290,11 +336,11 @@ struct LiveRecording: View {
             Text(label).font(.caption.weight(.semibold)).frame(width: 46, alignment: .leading)
             GeometryReader { bar in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(color.opacity(0.15))
-                    Capsule().fill(color.gradient).frame(width: max(10, bar.size.width * value))
+                    Rectangle().fill(Theme.edge)
+                    Rectangle().fill(color).frame(width: bar.size.width * value)
                 }
             }
-            .frame(height: 10)
+            .frame(height: 4)
         }
         .accessibilityElement()
         .accessibilityLabel("\(label) level")
@@ -310,26 +356,25 @@ struct MeetingRow: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            status.frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(meeting.session.title).font(.system(.body, design: .rounded, weight: .semibold)).lineLimit(1)
+                Text(meeting.session.title).fontWeight(.medium).lineLimit(1)
                 Text("\(meeting.session.date.formatted(date: .abbreviated, time: .shortened)) · \(state)")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 if let match { Text(match).font(.caption).lineLimit(2) }
             }
+            Spacer(minLength: 0)
+            status
         }
         .padding(.vertical, Space.xs)
     }
 
     @ViewBuilder private var status: some View {
         if live {
-            Marble(color: Theme.cherry, size: 18)
+            Dot(color: Theme.record)
         } else if busy {
             ProgressView().controlSize(.small)
         } else if meeting.session.problem != nil {
-            Image(systemName: Icon.warning).foregroundStyle(Theme.amber)
-        } else {
-            Marble(size: 18, swirl: true)
+            Image(systemName: Icon.warning).foregroundStyle(Theme.warning)
         }
     }
 
@@ -348,11 +393,13 @@ struct MeetingDetail: View {
     @State private var confirmRedo = false
     @State private var editing: Utterance?
     @State private var draft = ""
+    @State private var jump: String?
 
     private var busy: Bool { model.queued.contains(meeting.id) }
     private var live: Bool { model.recordingID == meeting.id }
 
     var body: some View {
+        ScrollViewReader { page in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.l) {
                 header
@@ -364,7 +411,9 @@ struct MeetingDetail: View {
                 }
                 if let problem = meeting.session.problem { Notice(text: problem, kind: .warning) }
                 summary
+                decomp
                 speakers
+                notAsked
                 ForEach(Transcript.timeline(meeting.session)) { item in
                     switch item {
                     case .said(let u):
@@ -373,6 +422,9 @@ struct MeetingDetail: View {
                         ShotView(url: meeting.folder.appendingPathComponent(shot.file),
                                  label: "\(meeting.session.shotNoun) \(shot.index) at \(Transcript.stamp(shot.time))",
                                  icon: Icon.shot(inPerson: meeting.session.isInPerson))
+                    case .asked(let q):
+                        Label("\(Transcript.stamp(q.asked ?? 0))  \(q.text)", systemImage: "questionmark.circle")
+                            .font(.headline)
                     }
                 }
             }
@@ -380,12 +432,29 @@ struct MeetingDetail: View {
             .padding(Space.xxl)
             .frame(maxWidth: .infinity)
         }
+        .onChange(of: jump) {
+            guard let target = jump else { return }
+            withAnimation { page.scrollTo(target, anchor: .center) }
+            jump = nil
+        }
+        }
         .onDisappear { model.player.stop() }
-        .confirmationDialog("Transcribe again? Corrections to the text are replaced, and the summary is removed if the transcript changes.", isPresented: $confirmRedo) {
+        .confirmationDialog("Transcribe again? Corrections to the text are replaced, and the summary and decomp are removed if the transcript changes.", isPresented: $confirmRedo) {
             Button("Transcribe again", role: .destructive) { model.transcribe(meeting.id) }
         }
         .confirmationDialog("Move this meeting to the Trash?", isPresented: $confirmDelete) {
             Button("Move to Trash", role: .destructive) { model.delete(meeting.id) }
+        }
+    }
+
+    @ViewBuilder private var notAsked: some View {
+        let skipped = (meeting.session.questions ?? []).filter { $0.asked == nil }
+        if !skipped.isEmpty {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text("Not asked").font(.headline)
+                ForEach(Array(skipped.enumerated()), id: \.offset) { Text("• \($0.element.text)") }
+            }
+            .textSelection(.enabled)
         }
     }
 
@@ -396,22 +465,15 @@ struct MeetingDetail: View {
                 get: { model.meeting(meeting.id)?.session.title ?? "" },
                 set: { value in model.update(meeting.id) { $0.title = value } }))
                 .textFieldStyle(.plain)
-                .display(.largeTitle)
+                .font(.title.weight(.semibold))
+            Text(facts).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             HStack(spacing: Space.s) {
-                Chip(text: session.date.formatted(date: .abbreviated, time: .shortened), icon: "calendar")
-                if session.duration > 0 { Chip(text: Transcript.stamp(session.duration), icon: "clock") }
-                if !session.speakerIDs.isEmpty {
-                    Chip(text: "\(session.speakerIDs.count) speaking", icon: session.isInPerson ? Icon.inPerson : Icon.call)
-                }
-            }
-            HStack(spacing: Space.s) {
-                if !session.utterances.isEmpty { summarizeButton }
+                if !session.utterances.isEmpty { summarizeButton; decompButton }
                 Button("Copy transcript") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(Transcript.markdown(meeting.session), forType: .string)
                 }
-                .buttonStyle(PillButton())
-                Button("Export…") { model.export(meeting.id) }.buttonStyle(PillButton())
+                Button("Export…") { model.export(meeting.id) }
                 Menu("More") {
                     Button("Open as page") {
                         NSWorkspace.shared.open(meeting.folder.appendingPathComponent("transcript.html"))
@@ -420,7 +482,6 @@ struct MeetingDetail: View {
                         NSWorkspace.shared.activateFileViewerSelecting([meeting.folder.appendingPathComponent("transcript.md")])
                     }
                 }
-                .menuStyle(.borderlessButton)
                 .fixedSize()
                 Spacer()
                 Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash").iconTarget() }
@@ -429,6 +490,7 @@ struct MeetingDetail: View {
                     .help("Move to Trash")
                     .accessibilityLabel("Move to Trash")
             }
+            .padding(.top, Space.xs)
             if AudioStore.exists(meeting.folder) && !live {
                 if session.transcribed && session.problem == nil {
                     DisclosureGroup("Wrong speakers or language?") { transcription.padding(.top, Space.s) }
@@ -437,7 +499,17 @@ struct MeetingDetail: View {
                     transcription
                 }
             }
+            Divider().padding(.top, Space.s)
         }
+    }
+
+    private var facts: String {
+        let session = meeting.session
+        var parts = [session.date.formatted(date: .abbreviated, time: .shortened)]
+        if session.duration > 0 { parts.append(Transcript.stamp(session.duration)) }
+        let people = session.speakerIDs.count
+        if people > 0 { parts.append(people == 1 ? "1 speaker" : "\(people) speakers") }
+        return parts.joined(separator: "  ·  ")
     }
 
     private var transcription: some View {
@@ -457,7 +529,7 @@ struct MeetingDetail: View {
             }
             .fixedSize()
             Button(meeting.session.transcribed ? "Transcribe again" : "Transcribe") {
-                if meeting.session.edited == true || meeting.session.summary != nil { confirmRedo = true } else { model.transcribe(meeting.id) }
+                if meeting.session.edited == true || meeting.session.summary != nil || meeting.session.decomp != nil { confirmRedo = true } else { model.transcribe(meeting.id) }
             }
             if meeting.session.deleteAudio == true {
                 Notice(text: "Audio is deleted after transcribing.")
@@ -471,22 +543,78 @@ struct MeetingDetail: View {
         return Button {
             Task { await model.summarize(meeting.id) }
         } label: {
-            Label(meeting.session.summary == nil ? "Summarize" : "Summarize again", systemImage: "sparkles")
+            Text("Summarize")
         }
-        .buttonStyle(PillButton(filled: meeting.session.summary == nil))
         .disabled(working || busy || live)
+    }
+
+    private var decompButton: some View {
+        Button {
+            Task { await model.summarize(meeting.id, as: .decomp) }
+        } label: {
+            Text("Decomp")
+        }
+        .disabled(model.summarizing.contains(meeting.id) || busy || live)
+        .help("Pull out pain points, user stories, questions and actions")
+    }
+
+    @ViewBuilder private var decomp: some View {
+        if let text = meeting.session.decomp {
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("Decomp").font(.title3.weight(.semibold))
+                ForEach(Array(Transcript.blocks(text).enumerated()), id: \.offset) { _, block in
+                    switch block {
+                    case .heading(let t): Text(t).font(.headline).padding(.top, Space.s)
+                    case .bullet(let t): cited(t, bullet: true)
+                    case .paragraph(let t): cited(t, bullet: false)
+                    }
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
+    }
+
+    /// A decomp line, with a button for each moment it came from.
+    private func cited(_ line: String, bullet: Bool) -> some View {
+        let parts = Transcript.citations(line)
+        let criterion = parts.text.hasPrefix("Accepts when")
+        return HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            if bullet { Text(criterion ? "◦" : "•") }
+            Text(parts.text).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Array(Set(parts.times)).sorted(), id: \.self) { time in
+                if let u = Transcript.utterance(at: time, in: meeting.session) {
+                    Button(Transcript.stamp(u.start)) { show(u) }
+                        .buttonStyle(.link)
+                        .font(.caption.monospacedDigit())
+                        .help("\(meeting.session.name(u.speaker)): \(u.text)")
+                }
+            }
+        }
+        .padding(.leading, criterion ? Space.xl : 0)
+    }
+
+    /// Scrolls to the line, and plays it if the audio was kept.
+    private func show(_ u: Utterance) {
+        jump = Transcript.Item.said(u).id
+        if AudioStore.exists(meeting.folder) && !live && !busy {
+            if model.player.start != u.start || model.player.meetingID != meeting.id {
+                model.player.toggle(meetingID: meeting.id, folder: meeting.folder, from: u.start, to: u.end)
+            }
+        }
     }
 
     @ViewBuilder private var summary: some View {
         if model.summarizing.contains(meeting.id) {
             HStack(spacing: Space.s) {
                 ProgressView().controlSize(.small)
-                Notice(text: "Summarizing on this Mac…")
+                Notice(text: "Working on this Mac. This can take a minute or two…")
             }
         }
         if let text = meeting.session.summary {
             VStack(alignment: .leading, spacing: Space.s) {
-                Label("Summary", systemImage: "sparkles").display(.title3).foregroundStyle(Theme.cobalt)
+                Text("Summary").font(.title3.weight(.semibold))
                 ForEach(Array(Transcript.blocks(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .heading(let t): Text(t).font(.headline).padding(.top, Space.xs)
@@ -496,7 +624,8 @@ struct MeetingDetail: View {
                 }
             }
             .textSelection(.enabled)
-            .card()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
         }
     }
 
@@ -504,14 +633,13 @@ struct MeetingDetail: View {
         let query = model.search.trimmingCharacters(in: .whitespaces)
         let matched = !query.isEmpty && u.text.localizedCaseInsensitiveContains(query)
         let name = meeting.session.name(u.speaker)
-        let number = u.speaker.split(separator: " ").last.map(String.init) ?? ""
-        return HStack(alignment: .top, spacing: Space.m) {
-        Marble(color: Theme.speaker(u.speaker), size: 32, letter: name == u.speaker && u.speaker != "You" ? number : String(name.prefix(1)).uppercased())
+        return HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+        Text(Transcript.stamp(u.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            .frame(width: Metric.gutter, alignment: .leading)
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.s) {
-                Text(name).font(.system(.body, design: .rounded, weight: .bold))
-                    .foregroundStyle(Theme.speaker(u.speaker))
-                Text(Transcript.stamp(u.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Dot(color: Theme.speaker(u.speaker))
+                Text(name).font(.body.weight(.semibold))
                 if AudioStore.exists(meeting.folder) && !live && !busy {
                     PlayButton(player: model.player, meeting: meeting, line: u)
                 }
@@ -545,7 +673,7 @@ struct MeetingDetail: View {
                 }
                 .controlSize(.small)
             } else {
-                Text(u.text).font(.title3).lineSpacing(3).textSelection(.enabled)
+                Text(u.text).font(.body).lineSpacing(4).textSelection(.enabled)
                     .background(matched ? Color.yellow.opacity(0.3) : Color.clear)
             }
         }
@@ -565,10 +693,10 @@ struct MeetingDetail: View {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         if !others.isEmpty {
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("Name the speakers").display(.title3)
+                Text("Name the speakers").font(.headline)
                 ForEach(others, id: \.self) { id in
                     HStack(spacing: Space.s) {
-                        Marble(color: Theme.speaker(id), size: 18)
+                        Dot(color: Theme.speaker(id))
                         Text(id).frame(width: 80, alignment: .leading)
                         TextField("Name", text: Binding(
                             get: { model.meeting(meeting.id)?.session.names[id] ?? "" },
@@ -577,7 +705,7 @@ struct MeetingDetail: View {
                     }
                 }
             }
-            .card()
+            .panel()
         }
     }
 }

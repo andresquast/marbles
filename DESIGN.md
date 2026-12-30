@@ -1,29 +1,27 @@
 # Marbles design system
 
-Paper, ink and glass marbles. A native Mac app with system controls, warmed up.
+A quiet, dense, native Mac tool. The content is the design.
 Tokens and components live in `Sources/MeetScribe/Design.swift`.
 
 ## Principles
 - **Say why.** A disabled control has a line under it saying what it needs.
-- **One obvious next step.** One filled button per screen; everything else is tinted or tucked away.
-- **One thing per screen.** Start, record, or read. The sidebar is only for moving between them.
+- **One obvious next step.** At most one filled button on a screen.
+- **Native first.** System controls and text styles; no custom button shapes.
+- **No decoration.** No gradients, glows, shadows or ornamental icons.
 - **Never color alone.** Speakers have a name beside their color; warnings carry an icon.
 - **Recoverable.** Destructive actions ask first and go to the Trash.
 
 ## Color (light / dark in `Theme`)
-Paper background, white or ink-blue cards. Cobalt is the accent and always "You";
-cherry is recording; amber, teal, violet, moss and rose are other speakers.
+Neutral canvas, panel and hairline. One blue accent (also "You"), red for recording,
+amber for warnings. Muted colors tell other speakers apart.
 
-## Spacing (4 pt scale)
-`Space` xs 4, s 8, m 12, l 16, xl 24 (card padding), xxl 32 (page margin).
-
-## Shape
-Cards 18, images 12, buttons are capsules. One hairline (`Theme.edge`). Never a card inside a card.
+## Layout
+`Space` 4, 8, 12, 16, 24, 32. Radius 6. Text is left-aligned. The transcript has a
+64 pt time column, then speaker and words. Sections are divided by rules, not boxes.
 
 ## Components
-`Marble`, `PillButton`, `Chip`, `.card()`, `Notice`, `Field`, `Stage`, `MeetingTypeSwitch`.
+`.panel()`, `Dot`, `Notice`, `Field`, `Stage`, `MeetingTypeSwitch`.
 
 ## Type and icons
-System text styles; titles and buttons rounded; times use fixed-width digits
-(the live timer is the one fixed size). SF Symbols only, named in `Icon`.
-The app icon (`icon.swift`) is a glass marble.
+System text styles; times use fixed-width digits. SF Symbols only, where they aid
+recognition. The app icon (`icon.swift`) is a flat marble.

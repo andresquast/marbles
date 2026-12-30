@@ -181,8 +181,8 @@ struct ShortcutSettings: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(Theme.paper)
-        .tint(Theme.cobalt)
+        .background(Theme.canvas)
+        .tint(Theme.accent)
         .frame(width: 440, height: 240)
         .onDisappear { shortcuts.cancelCapture() }
     }

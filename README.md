@@ -34,12 +34,23 @@ Search finds words, names and titles across meetings. "Export…" saves one HTML
 file with the screenshots inside it. The meeting name defaults to the Meet
 window's title. A transcription interrupted by quitting resumes on next launch.
 
+## Questions
+
+Put a list in `~/Marbles Recordings/Question Lists/<name>.md`, one question per
+line starting with "- ". Pick it under "Questions" (a new list is picked for
+you), then click each question as you ask it. The transcript marks that moment,
+and `transcript.md` groups what was said until the next marked question.
+
 ## Summaries
 
 "Summarize" writes a summary, decisions, action items and open questions, using a
 model that runs on this Mac. It needs [Ollama](https://ollama.com) and one model:
 
     ollama pull qwen3:8b
+
+"Decomp" breaks a working session into pain points, user stories with acceptance
+criteria, open questions and action items. Each links to the line it came from.
+Check them: a small local model can miss or misread things.
 
 Ollama's cloud models are never used.
 

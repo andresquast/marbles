@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     }
     @Published var search = ""
     @Published var summarizing: Set<String> = []
+    @Published var questionLists: [String] = []   // newest first
+    @Published var questionList = ""              // used by the next recording; "" = none
     let player = Player()
     @Published var deleteAudio = UserDefaults.standard.bool(forKey: "deleteAudio") {
         didSet { UserDefaults.standard.set(deleteAudio, forKey: "deleteAudio") }
@@ -149,6 +151,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// One Markdown file per list, so another tool can prepare them.
+    static let questionsFolder = root.appendingPathComponent("Question Lists")
+
+    /// Picks up new lists. A list that just appeared becomes the next recording's pick.
+    func refreshQuestionLists() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.questionsFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func changed(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        let names = files.filter { $0.pathExtension == "md" }.sorted { changed($0) > changed($1) }
+            .map { $0.deletingPathExtension().lastPathComponent }
+        if let newest = names.first, !questionLists.contains(newest) { questionList = newest }
+        if !questionList.isEmpty && !names.contains(questionList) { questionList = "" }
+        questionLists = names
+    }
+
+    func questions(in list: String) -> [Question] {
+        guard !list.isEmpty,
+              let text = try? String(contentsOf: Self.questionsFolder.appendingPathComponent("\(list).md"), encoding: .utf8)
+        else { return [] }
+        return Question.list(text)
+    }
+
+    /// Swaps the live meeting to another list, unless a question is already marked.
+    func useQuestions(_ list: String) {
+        guard let id = recordingID, meeting(id)?.session.questions?.contains(where: { $0.asked != nil }) != true else { return }
+        questionList = list
+        let loaded = questions(in: list)
+        update(id) { $0.questions = loaded.isEmpty ? nil : loaded }
+    }
+
+    /// Marks a question as asked now, or clears a mark made by mistake.
+    func toggleAsked(_ index: Int) {
+        guard let id = recordingID else { return }
+        let now = recorder.elapsed
+        update(id) {
+            guard var questions = $0.questions, questions.indices.contains(index) else { return }
+            questions[index].asked = questions[index].asked == nil ? now : nil
+            $0.questions = questions
+        }
+    }
+
     func meeting(_ id: String?) -> Meeting? { meetings.first { $0.id == id } }
 
     /// Refreshes the window and camera lists, keeping the current picks if they still exist.
@@ -233,6 +275,9 @@ final class AppModel: ObservableObject {
         session.multilingual = multilingual
         session.otherSpeakers = otherSpeakers
         session.inPerson = inPerson
+        refreshQuestionLists()
+        let prepared = questions(in: questionList)
+        session.questions = prepared.isEmpty ? nil : prepared
         let safe = String(session.title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-").prefix(80))
         let folder = Self.root.appendingPathComponent("\(formatter.string(from: now)) \(safe)")
         do {
@@ -374,15 +419,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func summarize(_ id: String) async {
+    func summarize(_ id: String, as kind: Summarizer.Kind = .summary) async {
         guard let session = meeting(id)?.session, !summarizing.contains(id) else { return }
         summarizing.insert(id)
         defer { summarizing.remove(id) }
         keepAwake()
         do {
-            let summary = try await Summarizer.summarize(session)
+            let text = try await Summarizer.summarize(session, as: kind)
             // Skip if the meeting was transcribed again while the model was working.
-            if meeting(id)?.session.utterances == session.utterances { update(id) { $0.summary = summary } }
+            if meeting(id)?.session.utterances == session.utterances { update(id) {
+                if kind == .summary { $0.summary = text } else { $0.decomp = text }
+            } }
         } catch {
             message = error.localizedDescription
         }

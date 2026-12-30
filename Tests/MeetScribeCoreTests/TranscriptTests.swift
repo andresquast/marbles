@@ -85,8 +85,50 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(session.summary)
     }
 
+    func testDecompKeepsOnlyRealTimes() {
+        var session = Session(title: "t", date: Date())
+        session.utterances = [line("Speaker 1", 65, 70)]
+        let cleaned = Transcript.dropInventedTimes("- Export [00:01:05] [00:09:00]", in: session)
+        XCTAssertEqual(Transcript.citations(cleaned).times, [65])
+        XCTAssertEqual(Transcript.citations(cleaned).text, "- Export")
+        session.decomp = cleaned
+        XCTAssertTrue(Transcript.markdown(session).contains("Export [00:01:05]"))
+        session.replaceTranscript([line("Speaker 2", 65, 70)])
+        XCTAssertNil(session.decomp)
+    }
+
     func testHtmlEscapesText() {
         let session = Session(title: "<script>", date: Date())
         XCTAssertFalse(Transcript.html(session).contains("<script>"))
+    }
+
+    func testQuestionListReadsOnlyBullets() {
+        XCTAssertEqual(Question.list("# Ale\r\n\n- First?\nnote\n  - Second?\n- \n").map(\.text), ["First?", "Second?"])
+    }
+
+    func testAnswersRunUntilTheNextQuestionAndSurviveSaving() throws {
+        var session = Session(title: "t", date: Date())
+        session.utterances = [
+            Utterance(speaker: "You", start: 0, end: 2, text: "hello"),
+            Utterance(speaker: "You", start: 10, end: 13, text: "how do you schedule?"),
+            Utterance(speaker: "Speaker 1", start: 14, end: 30, text: "in a sheet"),
+            Utterance(speaker: "Speaker 1", start: 40, end: 50, text: "vendors email me"),
+        ]
+        session.questions = [Question(text: "Vendors?", asked: 35), Question(text: "Tool?", asked: 12), Question(text: "Skipped?")]
+        let answers = session.answers()
+        XCTAssertEqual(answers[0].lines.map(\.text), ["vendors email me"])
+        XCTAssertEqual(answers[1].lines.map(\.text), ["how do you schedule?", "in a sheet"])
+        XCTAssertTrue(answers[2].lines.isEmpty)
+        let order = Transcript.timeline(session).map { item -> String in
+            switch item {
+            case .said(let u): return u.text
+            case .asked(let q): return q.text
+            case .shot: return "shot"
+            }
+        }
+        XCTAssertEqual(order, ["hello", "Tool?", "how do you schedule?", "in a sheet", "Vendors?", "vendors email me"])
+        XCTAssertTrue(Transcript.markdown(session).contains("### Skipped?\n\nNot asked."))
+        let saved = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(saved.questions, session.questions)
     }
 }

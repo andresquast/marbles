@@ -37,6 +37,23 @@ public struct Shot: Codable, Sendable {
     }
 }
 
+/// A question prepared ahead of a meeting. `asked` is the recording time it was marked.
+public struct Question: Codable, Sendable, Equatable {
+    public var text: String
+    public var asked: Double?
+    public init(text: String, asked: Double? = nil) { self.text = text; self.asked = asked }
+
+    /// Every "- " line of a question list file. Other lines are headings or notes.
+    public static func list(_ markdown: String) -> [Question] {
+        markdown.split(whereSeparator: \.isNewline).compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("- ") else { return nil }
+            let text = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            return text.isEmpty ? nil : Question(text: text)
+        }
+    }
+}
+
 public struct Session: Codable, Sendable {
     public var title: String
     public var date: Date
@@ -53,6 +70,8 @@ public struct Session: Codable, Sendable {
     public var pending: Bool?          // queued for transcription; resumed after a quit
     public var edited: Bool?           // the transcript was corrected by hand
     public var summary: String?
+    public var decomp: String?         // requirements pulled from a working session
+    public var questions: [Question]?  // prepared questions, marked as they are asked
     public var isInPerson: Bool { inPerson == true }
     public var shotNoun: String { isInPerson ? "Photo" : "Screenshot" }
     public init(title: String, date: Date) { self.title = title; self.date = date }
@@ -76,6 +95,8 @@ public struct Session: Codable, Sendable {
         pending = try c.decodeIfPresent(Bool.self, forKey: .pending)
         edited = try c.decodeIfPresent(Bool.self, forKey: .edited)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        decomp = try c.decodeIfPresent(String.self, forKey: .decomp)
+        questions = try c.decodeIfPresent([Question].self, forKey: .questions)
     }
 
     /// Swaps in a new transcription. A typed name follows the voice it was given to,
@@ -106,7 +127,7 @@ public struct Session: Codable, Sendable {
         names = moved
         utterances = new
         edited = nil
-        if !same { summary = nil }
+        if !same { summary = nil; decomp = nil }
         return named.filter { !done.contains($0.key) }.map(\.value).sorted()
     }
 
@@ -124,7 +145,18 @@ public struct Session: Codable, Sendable {
             return "\(name(u.speaker)): \(u.text)"
         }
         if let n = speakerIDs.map(name).first(where: { $0.localizedCaseInsensitiveContains(query) }) { return n }
-        return summary?.split(separator: "\n").first { $0.localizedCaseInsensitiveContains(query) }.map(String.init)
+        return [summary, decomp].compactMap { $0 }.joined(separator: "\n").split(separator: "\n").first { $0.localizedCaseInsensitiveContains(query) }.map(String.init)
+    }
+
+    /// Each question with what was said from when it was marked until the next one was.
+    public func answers() -> [(question: Question, lines: [Utterance])] {
+        let all = questions ?? []
+        let times = all.compactMap(\.asked).sorted()
+        return all.map { q in
+            guard let from = q.asked else { return (q, []) }
+            let next = times.first { $0 > from } ?? .infinity
+            return (q, utterances.filter { $0.end > from && $0.start < next })
+        }
     }
 
     public func name(_ id: String) -> String {
@@ -218,11 +250,12 @@ public enum Transcript {
     }
 
     public enum Item: Identifiable {
-        case said(Utterance), shot(Shot)
+        case said(Utterance), shot(Shot), asked(Question)
         public var id: String {
             switch self {
             case .said(let u): return "u-\(u.speaker)-\(u.start)"
             case .shot(let s): return "s-\(s.index)-\(s.time)"
+            case .asked(let q): return "q-\(q.asked ?? 0)-\(q.text)"
             }
         }
     }
@@ -235,18 +268,43 @@ public enum Transcript {
             items.append(.said(u))
         }
         items += shots.map { Item.shot($0) }
+        for q in (s.questions ?? []).filter({ $0.asked != nil }).sorted(by: { $0.asked! < $1.asked! }) {
+            // Before the first line that was still being said when it was marked.
+            let at = items.firstIndex { item in
+                switch item {
+                case .said(let u): return u.end > q.asked!
+                case .shot(let shot): return shot.time > q.asked!
+                case .asked: return false
+                }
+            } ?? items.endIndex
+            items.insert(.asked(q), at: at)
+        }
         return items
     }
 
     public static func markdown(_ s: Session) -> String {
         var out = "# \(s.title)\n\n\(s.date.formatted(date: .long, time: .shortened))\n\n"
-        if let summary = s.summary { out += "\(summary)\n\n## Transcript\n\n" }
+        let notes = [s.summary, s.decomp].compactMap { $0 }
+        if !notes.isEmpty { out += notes.joined(separator: "\n\n") + "\n\n" }
+        if let questions = s.questions, !questions.isEmpty {
+            out += "## Questions\n\n"
+            for (q, lines) in s.answers() {
+                out += "### \(q.text)\n\n"
+                guard let asked = q.asked else { out += "Not asked.\n\n"; continue }
+                out += "Marked asked at \(stamp(asked)).\n\n"
+                for u in lines { out += "- [\(stamp(u.start))] \(s.name(u.speaker)): \(u.text)\n" }
+                out += "\n"
+            }
+        }
+        if !notes.isEmpty || s.questions?.isEmpty == false { out += "## Transcript\n\n" }
         for item in timeline(s) {
             switch item {
             case .said(let u):
                 out += "**[\(stamp(u.start))] \(s.name(u.speaker)):** \(u.text)\n\n"
             case .shot(let shot):
                 out += "📸 **[\(stamp(shot.time))] \(s.shotNoun) \(shot.index)**\n\n![\(s.shotNoun) \(shot.index)](\(shot.file))\n\n"
+            case .asked(let q):
+                out += "❓ **[\(stamp(q.asked ?? 0))] Asked: \(q.text)**\n\n"
             }
         }
         return out
@@ -265,6 +323,37 @@ public enum Transcript {
             if line.hasPrefix("- ") || line.hasPrefix("* ") { return .bullet(String(line.dropFirst(2))) }
             return .paragraph(line)
         }
+    }
+
+    private static let citation = #"\[(\d{1,2}):(\d{2}):(\d{2})\]"#
+
+    /// Splits "Ship Friday [00:01:05]" into its text and the times it cites, in seconds.
+    public static func citations(_ line: String) -> (text: String, times: [Int]) {
+        let regex = try! NSRegularExpression(pattern: citation)
+        let ns = line as NSString
+        let times = regex.matches(in: line, range: NSRange(location: 0, length: ns.length)).map { m in
+            (1...3).reduce(0) { $0 * 60 + (Int(ns.substring(with: m.range(at: $1))) ?? 0) }
+        }
+        // Take the space before a time with it, so "…back [00:01:05]." doesn't leave "back ."
+        let text = line.replacingOccurrences(of: #"\s*"# + citation, with: "", options: .regularExpression)
+        return (text.trimmingCharacters(in: .whitespaces), times)
+    }
+
+    /// The line spoken at a cited time, or nil if the model made the time up.
+    public static func utterance(at time: Int, in s: Session) -> Utterance? {
+        s.utterances.first { stamp($0.start) == stamp(Double(time)) }
+    }
+
+    /// Removes cited times that match no line, so a link never points somewhere wrong.
+    public static func dropInventedTimes(_ text: String, in s: Session) -> String {
+        let real = Set(s.utterances.map { "[\(stamp($0.start))]" })
+        var out = text
+        let regex = try! NSRegularExpression(pattern: citation)
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).reversed() {
+            let found = (out as NSString).substring(with: m.range)
+            if !real.contains(found) { out = (out as NSString).replacingCharacters(in: m.range, with: "") }
+        }
+        return out
     }
 
     /// The meeting name in a Google Meet window title, if it has one.
@@ -289,14 +378,21 @@ public enum Transcript {
                 .replacingOccurrences(of: "\"", with: "&quot;")
         }
         var body = "<h1>\(esc(s.title))</h1><p>\(esc(s.date.formatted(date: .long, time: .shortened)))</p>"
-        if let summary = s.summary {
-            for block in blocks(summary) {
+        let notes = [s.summary, s.decomp].compactMap { $0 }
+        if !notes.isEmpty {
+            for block in blocks(notes.joined(separator: "\n\n")) {
                 switch block {
                 case .heading(let t): body += "<h2>\(esc(t))</h2>"
                 case .bullet(let t): body += "<ul><li>\(esc(t))</li></ul>"
                 case .paragraph(let t): body += "<p>\(esc(t))</p>"
                 }
             }
+        }
+        let skipped = (s.questions ?? []).filter { $0.asked == nil }
+        if !skipped.isEmpty {
+            body += "<h2>Not asked</h2>" + skipped.map { "<ul><li>\(esc($0.text))</li></ul>" }.joined()
+        }
+        if !notes.isEmpty || !skipped.isEmpty {
             body += "<h2>Transcript</h2>"
         }
         for item in timeline(s) {
@@ -305,16 +401,18 @@ public enum Transcript {
                 body += "<p><small>\(stamp(u.start))</small> <b>\(esc(s.name(u.speaker))):</b> \(esc(u.text))</p>"
             case .shot(let shot):
                 body += "<figure><figcaption>📸 \(stamp(shot.time)) \(s.shotNoun) \(shot.index)</figcaption><img src=\"\(esc(source(shot.file)))\"></figure>"
+            case .asked(let q):
+                body += "<p><small>\(stamp(q.asked ?? 0))</small> <b>❓ \(esc(q.text))</b></p>"
             }
         }
         return """
         <!doctype html><meta charset="utf-8"><title>\(esc(s.title))</title>
-        <style>:root{color-scheme:light dark;--paper:#f7f3ec;--card:#fff;--edge:#e7dfd1;--ink:#1d2433;--blue:#1f62a8}
-        @media(prefers-color-scheme:dark){:root{--paper:#121826;--card:#1b2336;--edge:#2c3751;--ink:#e8ecf5;--blue:#78bdf0}}
-        body{font:17px/1.6 -apple-system,sans-serif;max-width:720px;margin:0 auto;padding:32px 24px;background:var(--paper);color:var(--ink)}
-        h1,h2{font-family:ui-rounded,-apple-system,sans-serif;line-height:1.2}h2{color:var(--blue);margin-top:32px}b{color:var(--blue)}
-        img{display:block;max-width:100%;border:1px solid var(--edge);border-radius:12px}
-        figure{margin:24px 0}figcaption,small{opacity:.7;font-size:13px;font-variant-numeric:tabular-nums}ul{margin:4px 0}</style>
+        <style>:root{color-scheme:light dark;--bg:#fff;--edge:#e2e2e5;--ink:#1d1d1f;--dim:#6e6e73}
+        @media(prefers-color-scheme:dark){:root{--bg:#1c1c1e;--edge:#38383c;--ink:#f2f2f4;--dim:#9a9aa0}}
+        body{font:15px/1.55 -apple-system,sans-serif;max-width:720px;margin:0 auto;padding:32px 24px;background:var(--bg);color:var(--ink)}
+        h1{font-size:24px;line-height:1.25;margin:0}h2{font-size:17px;margin-top:32px;padding-top:16px;border-top:1px solid var(--edge)}
+        img{display:block;max-width:100%;border:1px solid var(--edge);border-radius:6px}
+        figure{margin:24px 0}figcaption,small{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}ul{margin:4px 0}</style>
         \(body)
         """
     }
