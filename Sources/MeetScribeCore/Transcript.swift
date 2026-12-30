@@ -35,6 +35,9 @@ public struct Shot: Codable, Sendable {
     public init(index: Int, time: Double, file: String) {
         self.index = index; self.time = time; self.file = file
     }
+
+    /// Seconds after a capture during which another is ignored, so one moment isn't kept twice.
+    public static let cooldown = 5.0
 }
 
 /// A question prepared ahead of a meeting. `asked` is the recording time it was marked.
@@ -42,6 +45,31 @@ public struct Question: Codable, Sendable, Equatable {
     public var text: String
     public var asked: Double?
     public init(text: String, asked: Double? = nil) { self.text = text; self.asked = asked }
+
+    /// A question as typed, on one line, or nil if there is nothing in it.
+    public static func clean(_ typed: String) -> String? {
+        let text = typed.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
+    /// A list file with its nth question reworded. Headings and notes stay as they were.
+    public static func rewording(_ markdown: String, at index: Int, to typed: String) -> String {
+        guard let text = clean(typed) else { return markdown }
+        var seen = -1
+        var lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        for i in lines.indices where !list(lines[i]).isEmpty {
+            seen += 1
+            if seen == index { lines[i] = "- " + text }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A list file with one more question at the end.
+    public static func adding(_ typed: String, to markdown: String) -> String {
+        guard let text = clean(typed) else { return markdown }
+        let gap = markdown.isEmpty || markdown.hasSuffix("\n") ? "" : "\n"
+        return markdown + gap + "- " + text + "\n"
+    }
 
     /// Every "- " line of a question list file. Other lines are headings or notes.
     public static func list(_ markdown: String) -> [Question] {
@@ -73,6 +101,11 @@ public struct Session: Codable, Sendable {
     public var decomp: String?         // requirements pulled from a working session
     public var questions: [Question]?  // prepared questions, marked as they are asked
     public var isInPerson: Bool { inPerson == true }
+
+    /// Whether a capture at `time` comes too soon after the last one.
+    public func justCaptured(at time: Double) -> Bool {
+        shots.last.map { time - $0.time < Shot.cooldown } ?? false
+    }
     public var shotNoun: String { isInPerson ? "Photo" : "Screenshot" }
     public init(title: String, date: Date) { self.title = title; self.date = date }
 

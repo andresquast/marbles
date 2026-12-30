@@ -25,6 +25,7 @@ camera access for in-person sessions.
 1. Wear headphones (cleanest separation between you and everyone else).
 2. Tell the call you're recording, tick the box, press Start.
 3. Press ⌃⌥S or the Screenshot button whenever something is worth keeping.
+   A banner confirms it; a second press within 5 seconds is ignored.
    ⌃⌥R starts and stops recording. Change both in Settings (⌘,).
 4. Press Stop. Then type real names over "Speaker 1", "Speaker 2".
 5. The timeline under the title shows who spoke when; click it to jump there.
@@ -39,7 +40,9 @@ window's title. A transcription interrupted by quitting resumes on next launch.
 
 Put a list in `~/Marbles Recordings/Question Lists/<name>.md`, one question per
 line starting with "- ". Pick it under "Questions" (a new list is picked for
-you), then click each question as you ask it. The transcript marks that moment,
+you), then click each question as you ask it.
+You can also add and reword questions in the app. Before a meeting that changes
+the list; during one it changes only that meeting. The transcript marks that moment,
 and `transcript.md` groups what was said until the next marked question.
 
 ## Summaries

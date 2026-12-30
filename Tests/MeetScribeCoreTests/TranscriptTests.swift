@@ -151,4 +151,22 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(session.line(by: "Speaker 2", near: 80)?.text, "d")
         XCTAssertNil(session.line(by: "Nobody", near: 0))
     }
+
+    func testASecondCaptureWaitsOutTheCooldown() {
+        var session = Session(title: "t", date: Date())
+        XCTAssertFalse(session.justCaptured(at: 0))
+        session.shots = [Shot(index: 1, time: 100, file: "a.jpg")]
+        XCTAssertTrue(session.justCaptured(at: 103))
+        XCTAssertFalse(session.justCaptured(at: 105))
+    }
+
+    func testEditingAListKeepsItsHeadingsAndNotes() {
+        let list = "# Intake\r\n- First?\nnote\n  - Second?"
+        let reworded = Question.rewording(list, at: 1, to: " Better\nsecond? ")
+        XCTAssertEqual(reworded, "# Intake\n- First?\nnote\n- Better second?")
+        XCTAssertEqual(Question.adding("Third?", to: reworded), reworded + "\n- Third?\n")
+        XCTAssertEqual(Question.adding("Only?", to: ""), "- Only?\n")
+        XCTAssertEqual(Question.adding("  ", to: list), list)
+        XCTAssertEqual(Question.rewording(list, at: 0, to: ""), list)
+    }
 }

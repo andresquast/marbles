@@ -192,6 +192,16 @@ struct NewRecording: View {
                     }
                 }
                 .panel()
+                VStack(alignment: .leading, spacing: Space.m) {
+                    Text(model.questionList.isEmpty ? "Questions" : model.questionList).font(.headline)
+                    QuestionRows(questions: model.questions(in: model.questionList),
+                                 edit: { index, text in model.changeList { Question.rewording($0, at: index, to: text) } },
+                                 add: { text in
+                                     if Question.clean(text) != nil { model.changeList { Question.adding(text, to: $0) } }
+                                 })
+                        .id(model.questionList)
+                }
+                .panel()
                 if !model.inPerson {
                     Notice(text: "Audio comes only from that window's app, including its other tabs.")
                 }
@@ -271,13 +281,7 @@ struct LiveRecording: View {
                 if !model.silenceWarning.isEmpty { Notice(text: model.silenceWarning, kind: .warning) }
             }
             .panel()
-            Button {
-                Task { await model.takeScreenshot() }
-            } label: {
-                Label("\(inPerson ? "Take photo" : "Screenshot")  \(shortcuts.label(.screenshot))", systemImage: Icon.shot(inPerson: inPerson))
-                    .frame(maxWidth: .infinity)
-            }
-            .controlSize(.large)
+            captureButton
             Button {
                 Task { await model.stop() }
             } label: {
@@ -291,44 +295,47 @@ struct LiveRecording: View {
         }
     }
 
+    /// Says what was just saved, and waits out the cooldown.
+    private var captureButton: some View {
+        let session = model.recording?.session
+        let saved = session?.justCaptured(at: model.elapsed) == true
+        return Button {
+            Task { await model.takeScreenshot() }
+        } label: {
+            Label(saved ? "\(session?.shotNoun ?? "") \(session?.shots.count ?? 0) saved"
+                        : "\(inPerson ? "Take photo" : "Screenshot")  \(shortcuts.label(.screenshot))",
+                  systemImage: saved ? "checkmark.circle.fill" : Icon.shot(inPerson: inPerson))
+                .frame(maxWidth: .infinity)
+        }
+        .controlSize(.large)
+        .disabled(saved)
+    }
+
     @ViewBuilder private var checklist: some View {
         let questions = model.recording?.session.questions ?? []
-        if !model.questionLists.isEmpty {
-            VStack(alignment: .leading, spacing: Space.m) {
-                HStack {
-                    Text("Questions").font(.headline)
-                    Spacer()
-                    if questions.contains(where: { $0.asked != nil }) {
-                        Text("\(questions.filter { $0.asked != nil }.count) of \(questions.count) asked")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    } else {
-                        Picker("Question list", selection: Binding(
-                            get: { questions.isEmpty ? "" : model.questionList },
-                            set: { model.useQuestions($0) })) {
-                            Text("None").tag("")
-                            ForEach(model.questionLists, id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack {
+                Text("Questions").font(.headline)
+                Spacer()
+                if questions.contains(where: { $0.asked != nil }) {
+                    Text("\(questions.filter { $0.asked != nil }.count) of \(questions.count) asked")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                } else if !model.questionLists.isEmpty && model.canSwapQuestions {
+                    Picker("Question list", selection: Binding(
+                        get: { questions.isEmpty ? "" : model.questionList },
+                        set: { model.useQuestions($0) })) {
+                        Text("None").tag("")
+                        ForEach(model.questionLists, id: \.self) { Text($0).tag($0) }
                     }
-                }
-                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                    Button { model.toggleAsked(index) } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                            Image(systemName: question.asked == nil ? "circle" : "checkmark.circle.fill")
-                            Text(question.text)
-                                .foregroundStyle(question.asked == nil ? Color.primary : Color.secondary)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(question.asked == nil ? "Mark as asked" : "Clear the mark")
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
-            .panel()
+            QuestionRows(questions: questions, toggle: model.toggleAsked,
+                         edit: model.rewordQuestion, add: model.addQuestion)
+                .id(model.recordingID)
         }
+        .panel()
     }
 
     /// What has been captured so far, newest first.

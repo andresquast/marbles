@@ -45,6 +45,7 @@ final class AppModel: ObservableObject {
     @Published var questionLists: [String] = []   // newest first
     @Published var questionList = ""              // used by the next recording; "" = none
     let player = Player()
+    private var capturing = false   // a screenshot or photo is being saved
     @Published var deleteAudio = UserDefaults.standard.bool(forKey: "deleteAudio") {
         didSet { UserDefaults.standard.set(deleteAudio, forKey: "deleteAudio") }
     }
@@ -172,9 +173,15 @@ final class AppModel: ObservableObject {
         return Question.list(text)
     }
 
-    /// Swaps the live meeting to another list, unless a question is already marked.
+    /// The live meeting can take another list until a question is marked, reworded or added.
+    var canSwapQuestions: Bool {
+        let mine = recording?.session.questions ?? []
+        return mine.isEmpty || (mine.allSatisfy { $0.asked == nil } && mine == questions(in: questionList))
+    }
+
+    /// Swaps the live meeting to another list.
     func useQuestions(_ list: String) {
-        guard let id = recordingID, meeting(id)?.session.questions?.contains(where: { $0.asked != nil }) != true else { return }
+        guard let id = recordingID, canSwapQuestions else { return }
         questionList = list
         let loaded = questions(in: list)
         update(id) { $0.questions = loaded.isEmpty ? nil : loaded }
@@ -188,6 +195,37 @@ final class AppModel: ObservableObject {
             guard var questions = $0.questions, questions.indices.contains(index) else { return }
             questions[index].asked = questions[index].asked == nil ? now : nil
             $0.questions = questions
+        }
+    }
+
+    /// Rewords or adds a question for the meeting being recorded. The list file is left alone.
+    func rewordQuestion(_ index: Int, to typed: String) {
+        guard let id = recordingID, let text = Question.clean(typed) else { return }
+        update(id) {
+            guard $0.questions?.indices.contains(index) == true else { return }
+            $0.questions?[index].text = text
+        }
+    }
+
+    func addQuestion(_ typed: String) {
+        guard let id = recordingID, let text = Question.clean(typed) else { return }
+        update(id) { $0.questions = ($0.questions ?? []) + [Question(text: text)] }
+    }
+
+    /// Changes the picked list's file before a meeting. With no list picked, starts "My questions".
+    func changeList(_ change: (String) -> String) {
+        let name = questionList.isEmpty ? "My questions" : questionList
+        let file = Self.questionsFolder.appendingPathComponent("\(name).md")
+        do {
+            try FileManager.default.createDirectory(at: Self.questionsFolder, withIntermediateDirectories: true)
+            // Never write over a list that is there but can't be read.
+            let old = FileManager.default.fileExists(atPath: file.path) ? try String(contentsOf: file, encoding: .utf8) : ""
+            try change(old).write(to: file, atomically: true, encoding: .utf8)
+            refreshQuestionLists()
+            questionList = name
+            objectWillChange.send()
+        } catch {
+            message = "Could not save the question list: \(error.localizedDescription)"
         }
     }
 
@@ -318,8 +356,16 @@ final class AppModel: ObservableObject {
     }
 
     func takeScreenshot() async {
-        guard let id = recordingID, let meeting = meeting(id) else { return }
+        guard let id = recordingID, let meeting = meeting(id), !capturing else { return }
         let time = recorder.elapsed
+        let noun = meeting.session.shotNoun
+        let symbol = Icon.shot(inPerson: meeting.session.isInPerson)
+        guard !meeting.session.justCaptured(at: time) else {
+            CaptureBanner.show("\(noun) already saved", symbol: "checkmark.circle")
+            return
+        }
+        capturing = true
+        defer { capturing = false }
         let file = "screenshots/\(Int(time * 1000)).jpg"
         let target = meeting.folder.appendingPathComponent(file)
         do {
@@ -331,9 +377,12 @@ final class AppModel: ObservableObject {
             guard FileManager.default.fileExists(atPath: target.path) else { return }
             update(id) { $0.shots.append(Shot(index: $0.shots.count + 1, time: time, file: file)) }
             NSSound(named: "Tink")?.play()
+            CaptureBanner.show("\(noun) \(self.meeting(id)?.session.shots.count ?? 1) saved", symbol: symbol,
+                               image: NSImage(contentsOf: target))
         } catch {
             message = error.localizedDescription
             NSSound.beep()
+            CaptureBanner.show("\(noun) not saved. See Marbles.", symbol: Icon.warning)
         }
     }
 

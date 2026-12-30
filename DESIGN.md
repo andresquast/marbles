@@ -28,7 +28,7 @@ speaker names and screenshots, and the transcript marks where each was taken. In
 narrow window the side column goes away and both sit in the transcript.
 
 ## Components
-`.panel()`, `SpeakerTimeline` (who spoke when, one row each, click to jump), `Dot`,
+`.panel()`, `QuestionRows`, `CaptureBanner` (confirms a capture over the call), `SpeakerTimeline` (who spoke when, one row each, click to jump), `Dot`,
 `Notice`, `Field`, `Stage`, `MeetingTypeSwitch`.
 
 ## Type and icons
