@@ -32,29 +32,25 @@ enum Icon {
     static let warning = "exclamationmark.triangle.fill"
 }
 
-/// Colors that follow light and dark mode. Text colors are dark enough on paper and light enough on ink.
+/// Sea glass is a light design; the app stays light when the Mac is in Dark mode.
 enum Theme {
-    static func adaptive(_ light: Int, _ dark: Int) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255,
-                           blue: CGFloat(hex & 255) / 255, alpha: 1)
-        })
+    static func rgb(_ hex: Int) -> Color {
+        Color(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
     }
 
-    static let canvas = adaptive(0xE4EEEC, 0x121A19)   // the window behind the cards
-    static let panel = adaptive(0xFFFFFF, 0x1E2827)    // cards
-    static let edge = adaptive(0xD5E2DF, 0x34423F)
+    static let canvas = rgb(0xE4EEEC)   // the window behind the cards
+    static let panel = rgb(0xFFFFFF)    // cards
+    static let edge = rgb(0xD5E2DF)
 
-    static let accent = adaptive(0x0A7468, 0x3FB5A7)
-    static let record = adaptive(0xC92A33, 0xFF6B60)
-    static let warning = adaptive(0x8F5700, 0xF0B44C)
+    static let accent = rgb(0x0A7468)
+    static let record = rgb(0xC92A33)
+    static let warning = rgb(0x8F5700)
 
     /// You are always the accent; everyone else keeps the color that goes with their number.
     static func speaker(_ id: String) -> Color {
         guard id != "You" else { return accent }
-        let others = [adaptive(0xA3540B, 0xEDAF60), adaptive(0x7440AB, 0xBD9BE8), adaptive(0x1D5BBF, 0x7DB0F8),
-                      adaptive(0xA8323F, 0xF08C94), adaptive(0x47691F, 0x9CC46C), adaptive(0x97306A, 0xE18BB8)]
+        let others = [rgb(0xA3540B), rgb(0x7440AB), rgb(0x1D5BBF),
+                      rgb(0xA8323F), rgb(0x47691F), rgb(0x97306A)]
         let number = Int(id.split(separator: " ").last ?? "") ?? 1
         return others[max(0, number - 1) % others.count]
     }
