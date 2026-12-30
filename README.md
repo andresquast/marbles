@@ -27,7 +27,8 @@ camera access for in-person sessions.
 3. Press ⌃⌥S or the Screenshot button whenever something is worth keeping.
    ⌃⌥R starts and stops recording. Change both in Settings (⌘,).
 4. Press Stop. Then type real names over "Speaker 1", "Speaker 2".
-5. Press ▶ on a line to hear it. The ⋯ menu edits the text or moves the line to
+5. The timeline under the title shows who spoke when; click it to jump there.
+   Press ▶ on a line to hear it. The ⋯ menu edits the text or moves the line to
    another speaker. If the speaker count was wrong, change it and transcribe again.
 
 Search finds words, names and titles across meetings. "Export…" saves one HTML
@@ -43,12 +44,12 @@ and `transcript.md` groups what was said until the next marked question.
 
 ## Summaries
 
-"Summarize" writes a summary, decisions, action items and open questions, using a
+On the Summary tab, "Summarize" writes a summary, decisions, action items and open questions, using a
 model that runs on this Mac. It needs [Ollama](https://ollama.com) and one model:
 
     ollama pull qwen3:8b
 
-"Decomp" breaks a working session into pain points, user stories with acceptance
+On the Decomp tab, "Decomp" breaks a working session into pain points, user stories with acceptance
 criteria, open questions and action items. Each links to the line it came from.
 Check them: a small local model can miss or misread things.
 

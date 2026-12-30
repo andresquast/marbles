@@ -498,6 +498,7 @@ struct MeetingDetail: View {
                     .padding(Space.xl)
                     .frame(maxWidth: .infinity)
                 }
+                .id(tab)   // each tab starts at its top
             }
             .background(Theme.panel)
             .clipShape(RoundedRectangle(cornerRadius: Metric.card))
