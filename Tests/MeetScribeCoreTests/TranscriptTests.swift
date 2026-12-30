@@ -169,4 +169,33 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(Question.adding("  ", to: list), list)
         XCTAssertEqual(Question.rewording(list, at: 0, to: ""), list)
     }
+
+    private func kept(_ mic: [Word], _ system: [Word]) -> String {
+        Transcript.removeEcho(mic: mic, system: system).map(\.text).joined(separator: " ")
+    }
+
+    func testEchoRunningIntoYourOwnWordsIsCutOut() {
+        let system = words("the plan goes out on friday", at: 1)
+        // No pause between the echo and the reply, and most of the stretch is the reply.
+        let mic = system + words("who is going to send it to the client and when", at: 4.2)
+        XCTAssertEqual(kept(mic, system), "who is going to send it to the client and when")
+    }
+
+    func testAMisheardWordInsideAnEchoGoesWithIt() {
+        let system = words("send the floor plan to them today", at: 1)
+        XCTAssertEqual(kept(words("send the floor plant to them today", at: 1.1), system), "")
+    }
+
+    func testAChanceSharedWordStaysInYourSentence() {
+        let system = words("so yeah we could", at: 1)
+        let mic = [Word(text: "well", start: 1, end: 1.3), Word(text: "yeah", start: 1.5, end: 1.8),
+                   Word(text: "absolutely", start: 2, end: 2.3)]
+        XCTAssertEqual(kept(mic, system), "well yeah absolutely")
+    }
+
+    func testAShortEchoGoesAndTheSameWordsSaidLaterStay() {
+        let system = words("sounds good", at: 1)
+        XCTAssertEqual(kept(words("Sounds good.", at: 1.1), system), "")
+        XCTAssertEqual(kept(words("Sounds good.", at: 4), system), "Sounds good.")
+    }
 }

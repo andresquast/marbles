@@ -256,16 +256,41 @@ public enum Transcript {
         s.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Without headphones the mic also hears the other people. Drops mic phrases
-    /// that mostly repeat what the meeting audio said at the same moment.
+    /// How far apart one word can land on the two tracks and still be the same sound.
+    static let echoWindow = 0.4
+
+    /// Without headphones the mic also hears the other people. Drops the mic words that
+    /// repeat the meeting audio. It judges word by word, because your own words and
+    /// the echo often run together with no pause between them.
     public static func removeEcho(mic: [Word], system: [Word]) -> [Word] {
-        phrases(mic).flatMap { phrase -> [Word] in
-            guard phrase.count >= 3 else { return phrase }
-            let repeated = phrase.filter { m in
-                system.contains { abs($0.start - m.start) < 1.0 && normalized($0.text) == normalized(m.text) }
-            }.count
-            return Double(repeated) / Double(phrase.count) >= 0.6 ? [] : phrase
+        var said: [String: [Double]] = [:]
+        for w in system { said[normalized(w.text), default: []].append(w.start) }
+        let mic = mic.sorted { $0.start < $1.start }
+        let heard = mic.map { w in said[normalized(w.text)]?.contains { abs($0 - w.start) < echoWindow } == true }
+
+        // One shared word can be chance ("yeah"). Several close together are an echo.
+        var echo = mic.indices.map { i in
+            heard[i] && (max(0, i - 4)..<min(mic.count, i + 5))
+                .filter { heard[$0] && abs(mic[$0].start - mic[i].start) < 3 }.count >= 3
         }
+        // So is a remark of a word or two that was heard in full.
+        var first = 0
+        for phrase in phrases(mic) {
+            let range = first..<first + phrase.count
+            if phrase.count <= 2 && range.allSatisfy({ heard[$0] }) {
+                for i in range { echo[i] = true }
+            }
+            first = range.upperBound
+        }
+        // A word or two misheard in the middle of an echo goes with it.
+        var last: Int?
+        for i in mic.indices where echo[i] {
+            if let last, i - last <= 3, mic[i].start - mic[last].start < 2 {
+                for j in last + 1..<i { echo[j] = true }
+            }
+            last = i
+        }
+        return mic.indices.filter { !echo[$0] }.map { mic[$0] }
     }
 
     /// Gives each word the speaker whose span overlaps it most, else the nearest one.
