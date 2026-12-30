@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The design system: neutral surfaces, hairlines and one accent. See DESIGN.md.
+/// The design system: sea-glass window, white cards and one teal accent. See DESIGN.md.
 
 /// A 4-point scale. Things that belong together sit closer than things that don't.
 enum Space {
@@ -13,7 +13,11 @@ enum Space {
 }
 
 enum Metric {
-    static let radius: CGFloat = 6      // every box and picture
+    static let radius: CGFloat = 8      // pictures
+    static let card: CGFloat = 14       // cards
+    static let inspector: CGFloat = 236 // speakers and screenshots, beside the transcript
+    static let wide: CGFloat = 700      // detail width that fits the inspector
+    static let gap: CGFloat = 12        // window tint showing around cards
     static let hit: CGFloat = 24        // smallest clickable square
     static let column: CGFloat = 720    // widest comfortable reading column
     static let form: CGFloat = 460      // start and live screens
@@ -38,19 +42,19 @@ enum Theme {
         })
     }
 
-    static let canvas = adaptive(0xFFFFFF, 0x1C1C1E)
-    static let panel = adaptive(0xF6F6F7, 0x252528)
-    static let edge = adaptive(0xE2E2E5, 0x38383C)
+    static let canvas = adaptive(0xE4EEEC, 0x121A19)   // the window behind the cards
+    static let panel = adaptive(0xFFFFFF, 0x1E2827)    // cards
+    static let edge = adaptive(0xD5E2DF, 0x34423F)
 
-    static let accent = adaptive(0x1D5BBF, 0x6AA6F8)
-    static let record = adaptive(0xC0342B, 0xFF6B60)
+    static let accent = adaptive(0x0A7468, 0x3FB5A7)
+    static let record = adaptive(0xC92A33, 0xFF6B60)
     static let warning = adaptive(0x8F5700, 0xF0B44C)
 
     /// You are always the accent; everyone else keeps the color that goes with their number.
     static func speaker(_ id: String) -> Color {
         guard id != "You" else { return accent }
-        let others = [adaptive(0x8A5A00, 0xE0AE55), adaptive(0x0F6B61, 0x55C2B4), adaptive(0x62459E, 0xAE97E0),
-                      adaptive(0x9E3B34, 0xEE8A80), adaptive(0x47691F, 0x9CC46C), adaptive(0x97306A, 0xE18BB8)]
+        let others = [adaptive(0xA3540B, 0xEDAF60), adaptive(0x7440AB, 0xBD9BE8), adaptive(0x1D5BBF, 0x7DB0F8),
+                      adaptive(0xA8323F, 0xF08C94), adaptive(0x47691F, 0x9CC46C), adaptive(0x97306A, 0xE18BB8)]
         let number = Int(id.split(separator: " ").last ?? "") ?? 1
         return others[max(0, number - 1) % others.count]
     }
@@ -65,12 +69,11 @@ struct Dot: View {
 }
 
 extension View {
-    /// A flat box, for things you fill in or act on.
+    /// A card on the tinted window.
     func panel(padding: CGFloat = Space.l) -> some View {
         self.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Metric.radius))
-            .overlay(RoundedRectangle(cornerRadius: Metric.radius).strokeBorder(Theme.edge))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Metric.card))
     }
 
     /// The border around pictures.

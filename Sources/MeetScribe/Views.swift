@@ -20,11 +20,21 @@ struct ContentView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
                 SettingsLink { Label("Keyboard shortcuts…", systemImage: "keyboard") }
                     .buttonStyle(.borderless)
                     .font(.caption)
                     .padding(Space.m)
             }
+            .background {
+                RoundedRectangle(cornerRadius: Metric.card).fill(Theme.panel)
+                    .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                    .padding(Space.s)
+                    .ignoresSafeArea()
+            }
+            .padding(.horizontal, Space.xs)
+            .padding(.bottom, Space.s)
+            .background(Theme.canvas)
             .searchable(text: $model.search, placement: .sidebar, prompt: "Search meetings")
             .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 340)
         } detail: {
@@ -42,6 +52,7 @@ struct ContentView: View {
             .background(Theme.canvas)
         }
         .tint(Theme.accent)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         // Kept here so the window list stays fresh for the record shortcut on every screen.
         .task(id: model.inPerson) { await model.refreshSources() }
         .onAppear { model.refreshQuestionLists() }
@@ -121,8 +132,11 @@ struct NewRecording: View {
 
     private var form: some View {
         Stage {
-            Text("New recording").font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text("New recording").font(.title.weight(.bold))
+                Text("Audio and transcripts stay on this Mac.").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: Space.m) {
                 MeetingTypeSwitch(inPerson: $model.inPerson)
                 TextField(model.suggestedTitle ?? "Meeting name", text: $model.title)
@@ -177,6 +191,7 @@ struct NewRecording: View {
                         }
                     }
                 }
+                .panel()
                 if !model.inPerson {
                     Notice(text: "Audio comes only from that window's app, including its other tabs.")
                 }
@@ -184,9 +199,11 @@ struct NewRecording: View {
                     Notice(text: "Your chosen mic isn't connected, so the system default will be used.", kind: .warning)
                 }
                 if model.builtInMicIsOff { Notice(text: AppModel.lidAdvice, kind: .warning) }
-                Divider()
-                Toggle("Delete audio after transcribing", isOn: $model.deleteAudio)
-                Toggle("Everyone present agrees to be recorded", isOn: $model.consent)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    Toggle("Delete audio after transcribing", isOn: $model.deleteAudio)
+                    Toggle("Everyone present agrees to be recorded", isOn: $model.consent)
+                }
+                .panel()
             }
         }
     }
@@ -394,49 +411,24 @@ struct MeetingDetail: View {
     @State private var editing: Utterance?
     @State private var draft = ""
     @State private var jump: String?
+    @State private var tab = Tab.transcript
+
+    private enum Tab: String, CaseIterable { case transcript = "Transcript", summary = "Summary", decomp = "Decomp" }
 
     private var busy: Bool { model.queued.contains(meeting.id) }
     private var live: Bool { model.recordingID == meeting.id }
 
     var body: some View {
-        ScrollViewReader { page in
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.l) {
-                header
-                if busy {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text(model.status.isEmpty ? "Waiting…" : model.status)
-                    }
-                }
-                if let problem = meeting.session.problem { Notice(text: problem, kind: .warning) }
-                summary
-                decomp
-                speakers
-                notAsked
-                ForEach(Transcript.timeline(meeting.session)) { item in
-                    switch item {
-                    case .said(let u):
-                        line(u)
-                    case .shot(let shot):
-                        ShotView(url: meeting.folder.appendingPathComponent(shot.file),
-                                 label: "\(meeting.session.shotNoun) \(shot.index) at \(Transcript.stamp(shot.time))",
-                                 icon: Icon.shot(inPerson: meeting.session.isInPerson))
-                    case .asked(let q):
-                        Label("\(Transcript.stamp(q.asked ?? 0))  \(q.text)", systemImage: "questionmark.circle")
-                            .font(.headline)
-                    }
+        GeometryReader { space in
+            let wide = space.size.width >= Metric.wide
+            VStack(spacing: Metric.gap) {
+                actions
+                HStack(alignment: .top, spacing: Metric.gap) {
+                    reader(wide: wide)
+                    if wide && hasSide { inspector }
                 }
             }
-            .frame(maxWidth: Metric.column, alignment: .leading)
-            .padding(Space.xxl)
-            .frame(maxWidth: .infinity)
-        }
-        .onChange(of: jump) {
-            guard let target = jump else { return }
-            withAnimation { page.scrollTo(target, anchor: .center) }
-            jump = nil
-        }
+            .padding([.horizontal, .bottom], Metric.gap)
         }
         .onDisappear { model.player.stop() }
         .confirmationDialog("Transcribe again? Corrections to the text are replaced, and the summary and decomp are removed if the transcript changes.", isPresented: $confirmRedo) {
@@ -445,6 +437,153 @@ struct MeetingDetail: View {
         .confirmationDialog("Move this meeting to the Trash?", isPresented: $confirmDelete) {
             Button("Move to Trash", role: .destructive) { model.delete(meeting.id) }
         }
+    }
+
+    private var hasSide: Bool { !meeting.session.shots.isEmpty || meeting.session.speakerIDs.contains { $0 != "You" } }
+
+    /// The tabs and what you can do with the whole meeting.
+    private var actions: some View {
+        HStack(spacing: Space.s) {
+            Picker("Show", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer(minLength: Space.s)
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Transcript.markdown(meeting.session), forType: .string)
+            }
+            .help("Copy the transcript")
+            Button("Export…") { model.export(meeting.id) }
+            Menu("More") {
+                Button("Open as page") {
+                    NSWorkspace.shared.open(meeting.folder.appendingPathComponent("transcript.html"))
+                }
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([meeting.folder.appendingPathComponent("transcript.md")])
+                }
+            }
+            .fixedSize()
+            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash").iconTarget() }
+                .buttonStyle(.borderless)
+                .disabled(live || busy)
+                .help("Move to Trash")
+                .accessibilityLabel("Move to Trash")
+        }
+    }
+
+    /// The card you read in: the name and who spoke when stay put, the chosen tab scrolls.
+    private func reader(wide: Bool) -> some View {
+        ScrollViewReader { page in
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    header
+                    SpeakerTimeline(session: meeting.session) { show($0) }
+                }
+                .padding([.horizontal, .top], Space.xl)
+                .padding(.bottom, Space.m)
+                Divider()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: Space.l) {
+                        status
+                        switch tab {
+                        case .transcript: transcript(wide: wide)
+                        case .summary: summary
+                        case .decomp: decomp
+                        }
+                    }
+                    .frame(maxWidth: Metric.column, alignment: .leading)
+                    .padding(Space.xl)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .background(Theme.panel)
+            .clipShape(RoundedRectangle(cornerRadius: Metric.card))
+            .task(id: jump) {
+                guard let target = jump else { return }
+                // Give the transcript tab a moment to appear before scrolling in it.
+                try? await Task.sleep(for: .milliseconds(60))
+                withAnimation { page.scrollTo(target, anchor: .center) }
+                jump = nil
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if busy {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(model.status.isEmpty ? "Waiting…" : model.status)
+            }
+        }
+        if let problem = meeting.session.problem { Notice(text: problem, kind: .warning) }
+        if model.summarizing.contains(meeting.id) {
+            HStack(spacing: Space.s) {
+                ProgressView().controlSize(.small)
+                Notice(text: "Working on this Mac. This can take a minute or two…")
+            }
+        }
+        if AudioStore.exists(meeting.folder) && !live {
+            if meeting.session.transcribed && meeting.session.problem == nil {
+                if tab == .transcript {
+                    DisclosureGroup("Wrong speakers or language?") { transcription.padding(.top, Space.s) }
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                transcription
+            }
+        }
+    }
+
+    @ViewBuilder private func transcript(wide: Bool) -> some View {
+        if !wide { speakers }
+        notAsked
+        ForEach(Transcript.timeline(meeting.session)) { item in
+            switch item {
+            case .said(let u):
+                line(u)
+            case .shot(let shot):
+                if wide {
+                    // The picture is in the side column; this marks where it was taken.
+                    Button { open(shot) } label: { Label(label(shot), systemImage: Icon.shot(inPerson: meeting.session.isInPerson)) }
+                        .buttonStyle(.link)
+                        .font(.caption.monospacedDigit())
+                        .padding(.leading, Metric.gutter + Space.m)
+                        .help("Open full size")
+                } else {
+                    ShotView(url: url(shot), label: label(shot), icon: Icon.shot(inPerson: meeting.session.isInPerson))
+                }
+            case .asked(let q):
+                Label("\(Transcript.stamp(q.asked ?? 0))  \(q.text)", systemImage: "questionmark.circle")
+                    .font(.headline)
+            }
+        }
+    }
+
+    private var inspector: some View {
+        ScrollView {
+            VStack(spacing: Metric.gap) {
+                speakers
+                if !meeting.session.shots.isEmpty {
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        Text("\(meeting.session.shotNoun)s").font(.headline)
+                        ForEach(meeting.session.shots, id: \.index) { shot in
+                            ShotView(url: url(shot), label: label(shot), icon: Icon.shot(inPerson: meeting.session.isInPerson))
+                        }
+                    }
+                    .panel(padding: Space.m)
+                }
+            }
+        }
+        .frame(width: Metric.inspector)
+    }
+
+    private func url(_ shot: Shot) -> URL { meeting.folder.appendingPathComponent(shot.file) }
+    private func open(_ shot: Shot) { NSWorkspace.shared.open(url(shot)) }
+    private func label(_ shot: Shot) -> String {
+        "\(meeting.session.shotNoun) \(shot.index) at \(Transcript.stamp(shot.time))"
     }
 
     @ViewBuilder private var notAsked: some View {
@@ -459,47 +598,13 @@ struct MeetingDetail: View {
     }
 
     private var header: some View {
-        let session = meeting.session
-        return VStack(alignment: .leading, spacing: Space.m) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             TextField("Meeting name", text: Binding(
                 get: { model.meeting(meeting.id)?.session.title ?? "" },
                 set: { value in model.update(meeting.id) { $0.title = value } }))
                 .textFieldStyle(.plain)
-                .font(.title.weight(.semibold))
+                .font(.title.weight(.bold))
             Text(facts).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            HStack(spacing: Space.s) {
-                if !session.utterances.isEmpty { summarizeButton; decompButton }
-                Button("Copy transcript") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(Transcript.markdown(meeting.session), forType: .string)
-                }
-                Button("Export…") { model.export(meeting.id) }
-                Menu("More") {
-                    Button("Open as page") {
-                        NSWorkspace.shared.open(meeting.folder.appendingPathComponent("transcript.html"))
-                    }
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([meeting.folder.appendingPathComponent("transcript.md")])
-                    }
-                }
-                .fixedSize()
-                Spacer()
-                Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash").iconTarget() }
-                    .buttonStyle(.borderless)
-                    .disabled(live || busy)
-                    .help("Move to Trash")
-                    .accessibilityLabel("Move to Trash")
-            }
-            .padding(.top, Space.xs)
-            if AudioStore.exists(meeting.folder) && !live {
-                if session.transcribed && session.problem == nil {
-                    DisclosureGroup("Wrong speakers or language?") { transcription.padding(.top, Space.s) }
-                        .foregroundStyle(.secondary)
-                } else {
-                    transcription
-                }
-            }
-            Divider().padding(.top, Space.s)
         }
     }
 
@@ -538,30 +643,13 @@ struct MeetingDetail: View {
         .disabled(busy)
     }
 
-    private var summarizeButton: some View {
-        let working = model.summarizing.contains(meeting.id)
-        return Button {
-            Task { await model.summarize(meeting.id) }
-        } label: {
-            Text("Summarize")
-        }
-        .disabled(working || busy || live)
-    }
-
-    private var decompButton: some View {
-        Button {
-            Task { await model.summarize(meeting.id, as: .decomp) }
-        } label: {
-            Text("Decomp")
-        }
-        .disabled(model.summarizing.contains(meeting.id) || busy || live)
-        .help("Pull out pain points, user stories, questions and actions")
+    private var cannotSummarize: Bool {
+        model.summarizing.contains(meeting.id) || busy || live || meeting.session.utterances.isEmpty
     }
 
     @ViewBuilder private var decomp: some View {
         if let text = meeting.session.decomp {
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("Decomp").font(.title3.weight(.semibold))
                 ForEach(Array(Transcript.blocks(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .heading(let t): Text(t).font(.headline).padding(.top, Space.s)
@@ -572,7 +660,14 @@ struct MeetingDetail: View {
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+            Button("Run decomp again") { Task { await model.summarize(meeting.id, as: .decomp) } }
+                .disabled(cannotSummarize)
+        } else {
+            Text("Pull out pain points, user stories, open questions and action items.")
+                .foregroundStyle(.secondary)
+            Button("Decomp") { Task { await model.summarize(meeting.id, as: .decomp) } }
+                .buttonStyle(.borderedProminent)
+                .disabled(cannotSummarize)
         }
     }
 
@@ -597,6 +692,7 @@ struct MeetingDetail: View {
 
     /// Scrolls to the line, and plays it if the audio was kept.
     private func show(_ u: Utterance) {
+        tab = .transcript
         jump = Transcript.Item.said(u).id
         if AudioStore.exists(meeting.folder) && !live && !busy {
             if model.player.start != u.start || model.player.meetingID != meeting.id {
@@ -606,15 +702,8 @@ struct MeetingDetail: View {
     }
 
     @ViewBuilder private var summary: some View {
-        if model.summarizing.contains(meeting.id) {
-            HStack(spacing: Space.s) {
-                ProgressView().controlSize(.small)
-                Notice(text: "Working on this Mac. This can take a minute or two…")
-            }
-        }
         if let text = meeting.session.summary {
             VStack(alignment: .leading, spacing: Space.s) {
-                Text("Summary").font(.title3.weight(.semibold))
                 ForEach(Array(Transcript.blocks(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .heading(let t): Text(t).font(.headline).padding(.top, Space.xs)
@@ -625,7 +714,14 @@ struct MeetingDetail: View {
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+            Button("Summarize again") { Task { await model.summarize(meeting.id) } }
+                .disabled(cannotSummarize)
+        } else {
+            Text("Write up the summary, decisions, action items and open questions.")
+                .foregroundStyle(.secondary)
+            Button("Summarize") { Task { await model.summarize(meeting.id) } }
+                .buttonStyle(.borderedProminent)
+                .disabled(cannotSummarize)
         }
     }
 
@@ -697,16 +793,92 @@ struct MeetingDetail: View {
                 ForEach(others, id: \.self) { id in
                     HStack(spacing: Space.s) {
                         Dot(color: Theme.speaker(id))
-                        Text(id).frame(width: 80, alignment: .leading)
-                        TextField("Name", text: Binding(
+                        TextField(id, text: Binding(
                             get: { model.meeting(meeting.id)?.session.names[id] ?? "" },
                             set: { value in model.update(meeting.id) { $0.names[id] = value } }))
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Name for \(id)")
                     }
                 }
             }
-            .panel()
+            .panel(padding: Space.m)
         }
+    }
+}
+
+/// Who spoke when: a row for each speaker. Click a row to jump to what they said there.
+struct SpeakerTimeline: View {
+    let session: Session
+    let show: (Utterance) -> Void
+    private let nameWidth: CGFloat = 76
+
+    var body: some View {
+        let lanes = session.lanes()
+        if !lanes.isEmpty {
+            // Many speakers scroll, so the transcript keeps its room.
+            if lanes.count > 5 {
+                ScrollView { rows(lanes) }.frame(height: 100)
+            } else {
+                rows(lanes)
+            }
+        }
+    }
+
+    private func rows(_ lanes: [(speaker: String, spans: [ClosedRange<Double>], share: Double)]) -> some View {
+        VStack(spacing: Space.xs) {
+            ForEach(lanes, id: \.speaker) { lane in
+                HStack(spacing: Space.s) {
+                    Text(session.name(lane.speaker))
+                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.speaker(lane.speaker))
+                        .lineLimit(1).frame(width: nameWidth, alignment: .leading)
+                    track(lane.speaker, lane.spans)
+                    Text(lane.share.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .accessibilityElement()
+                .accessibilityLabel("\(session.name(lane.speaker)) spoke \(Int((lane.share * 100).rounded())) percent")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { if let u = session.line(by: lane.speaker, near: 0) { show(u) } }
+            }
+            if !session.shots.isEmpty {
+                HStack(spacing: Space.s) {
+                    Color.clear.frame(width: nameWidth, height: 1)
+                    GeometryReader { bar in
+                        ForEach(session.shots, id: \.index) { shot in
+                            Image(systemName: Icon.shot(inPerson: session.isInPerson))
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .position(x: bar.size.width * min(1, max(0, shot.time / session.timelineLength)), y: 6)
+                        }
+                    }
+                    .frame(height: 12)
+                    Color.clear.frame(width: 34, height: 1)
+                }
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func track(_ speaker: String, _ spans: [ClosedRange<Double>]) -> some View {
+        GeometryReader { bar in
+            Canvas { context, size in
+                context.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3), with: .color(Theme.canvas))
+                for span in spans {
+                    let x = size.width * span.lowerBound
+                    // At least 2 points, so a short remark still shows.
+                    let width = max(2, size.width * (span.upperBound - span.lowerBound))
+                    context.fill(Path(roundedRect: CGRect(x: min(x, size.width - width), y: 0, width: width, height: size.height),
+                                      cornerRadius: 2), with: .color(Theme.speaker(speaker)))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { point in
+                let time = session.timelineLength * point.x / max(1, bar.size.width)
+                if let u = session.line(by: speaker, near: time) { show(u) }
+            }
+            .help("Click to jump to what \(session.name(speaker)) said")
+        }
+        .frame(height: 10)
     }
 }
 

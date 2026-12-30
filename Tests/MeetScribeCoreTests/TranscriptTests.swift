@@ -131,4 +131,24 @@ final class TranscriptTests: XCTestCase {
         let saved = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session))
         XCTAssertEqual(saved.questions, session.questions)
     }
+
+    func testLanesPutYouFirstAndStayInsideTheMeeting() {
+        var session = Session(title: "t", date: Date())
+        XCTAssertTrue(session.lanes().isEmpty)
+        session.duration = 100
+        session.utterances = [
+            Utterance(speaker: "Speaker 10", start: 0, end: 10, text: "a"),
+            Utterance(speaker: "Speaker 2", start: 20, end: 40, text: "b"),
+            Utterance(speaker: "You", start: 50, end: 60, text: "c"),
+            Utterance(speaker: "Speaker 2", start: 90, end: 120, text: "d"),
+        ]
+        let lanes = session.lanes()
+        XCTAssertEqual(lanes.map(\.speaker), ["You", "Speaker 2", "Speaker 10"])
+        XCTAssertEqual(session.timelineLength, 120)
+        XCTAssertEqual(lanes[1].spans.last, 0.75...1)
+        XCTAssertEqual(lanes.reduce(0) { $0 + $1.share }, 1, accuracy: 0.001)
+        XCTAssertEqual(session.line(by: "Speaker 2", near: 30)?.text, "b")
+        XCTAssertEqual(session.line(by: "Speaker 2", near: 80)?.text, "d")
+        XCTAssertNil(session.line(by: "Nobody", near: 0))
+    }
 }

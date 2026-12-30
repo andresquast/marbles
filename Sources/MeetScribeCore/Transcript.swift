@@ -164,6 +164,38 @@ public struct Session: Codable, Sendable {
         return custom.isEmpty ? id : custom
     }
 
+    /// Who spoke when, for the timeline: you first, then speakers by number.
+    /// Positions are fractions of the meeting, 0 to 1.
+    public func lanes() -> [(speaker: String, spans: [ClosedRange<Double>], share: Double)] {
+        let length = timelineLength
+        guard length > 0 else { return [] }
+        let talk = utterances.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        let order = speakerIDs.sorted {
+            if ($0 == "You") != ($1 == "You") { return $0 == "You" }
+            return $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        return order.map { id in
+            let mine = utterances.filter { $0.speaker == id }
+            let spans = mine.map { u -> ClosedRange<Double> in
+                let from = min(1, max(0, u.start / length))
+                return from...min(1, max(from, u.end / length))
+            }
+            let spoke = mine.reduce(0) { $0 + max(0, $1.end - $1.start) }
+            return (id, spans, talk > 0 ? spoke / talk : 0)
+        }
+    }
+
+    /// The meeting's length, or the last thing in it if the saved length is short or missing.
+    public var timelineLength: Double {
+        max(duration, utterances.map(\.end).max() ?? 0)
+    }
+
+    /// The line a speaker was saying at a time, or their closest one.
+    public func line(by speaker: String, near time: Double) -> Utterance? {
+        func gap(_ u: Utterance) -> Double { max(u.start - time, time - u.end, 0) }
+        return utterances.filter { $0.speaker == speaker }.min { gap($0) < gap($1) }
+    }
+
     public var speakerIDs: [String] {
         var seen: [String] = []
         for u in utterances where !seen.contains(u.speaker) { seen.append(u.speaker) }
