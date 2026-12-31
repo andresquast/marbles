@@ -6,24 +6,26 @@ import MeetScribeCore
 actor Transcriber {
     private var asr: (version: AsrModelVersion, manager: AsrManager)?
 
-    func transcribe(folder: URL, session: Session, status: @Sendable (String) -> Void) async throws -> [Utterance] {
-        status("Loading speech model (first run downloads it)…")
+    func transcribe(folder: URL, session: Session,
+                    report: @escaping @Sendable (TranscriptionStep, Double?) -> Void) async throws -> [Utterance] {
+        report(.model, nil)
         let manager = try await loadASR(session.multilingual == true ? .v3 : .v2)   // v2 is English only
 
         // A call has two tracks. In person, everyone is on the mic track.
         let inPerson = session.isInPerson
         let shared = inPerson ? "you" : "others"
-        status("Transcribing…")
-        let voices = try await words(AudioStore.url(folder, shared), manager)
+        report(.voices, nil)
+        let voices = try await words(AudioStore.url(folder, shared), manager) { report(.voices, $0) }
         var mine: [Word] = []
         if !inPerson {
-            status("Transcribing you…")
-            mine = Transcript.removeEcho(mic: try await words(AudioStore.url(folder, "you"), manager), system: voices)
+            report(.you, nil)
+            let mic = try await words(AudioStore.url(folder, "you"), manager) { report(.you, $0) }
+            mine = Transcript.removeEcho(mic: mic, system: voices)
         }
 
         var spans: [SpeakerSpan] = []
         if !voices.isEmpty && session.otherSpeakers != 1 {
-            status("Working out who said what…")
+            report(.speakers, nil)
             var config = OfflineDiarizerConfig.default
             config.exclusiveSegments = true
             if session.otherSpeakers > 1 { config.clustering.numSpeakers = session.otherSpeakers }
@@ -48,11 +50,15 @@ actor Transcriber {
         return manager
     }
 
-    private func words(_ url: URL, _ manager: AsrManager) async throws -> [Word] {
+    private func words(_ url: URL, _ manager: AsrManager,
+                       done: @escaping @Sendable (Double) -> Void) async throws -> [Word] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let file = try AVAudioFile(forReading: url)
         guard Double(file.length) / file.fileFormat.sampleRate >= 1 else { return [] }
         var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
+        let progress = await manager.transcriptionProgressStream   // subscribe before transcribing
+        let watch = Task { for try await fraction in progress { done(fraction) } }
+        defer { watch.cancel() }
         let result = try await manager.transcribe(url, decoderState: &state)
         return buildWordTimings(from: result.tokenTimings ?? []).map {
             Word(text: $0.word, start: $0.startTime, end: $0.endTime)

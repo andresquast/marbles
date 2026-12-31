@@ -28,7 +28,7 @@ final class AppModel: ObservableObject {
     @Published var recordingID: String?
     @Published var working = false            // starting or stopping
     @Published var queued: Set<String> = []   // waiting for or being transcribed
-    @Published var status = ""
+    @Published var progress: TranscriptionProgress?   // of the one being transcribed
     @Published var message = ""
     @Published var title = ""
     @Published var consent = false
@@ -413,16 +413,17 @@ final class AppModel: ObservableObject {
             await previous?.value
             await run(id)
             queued.remove(id)
-            status = ""
+            progress = nil
             releaseIfIdle()
         }
     }
 
     private func run(_ id: String) async {
         guard let meeting = meeting(id) else { return }
+        progress = TranscriptionProgress(meetingID: id, session: meeting.session)
         do {
-            let utterances = try await transcriber.transcribe(folder: meeting.folder, session: meeting.session) { text in
-                Task { @MainActor in AppModel.shared.status = text }
+            let utterances = try await transcriber.transcribe(folder: meeting.folder, session: meeting.session) { step, fraction in
+                Task { @MainActor in AppModel.shared.report(id, step, fraction) }
             }
             var lost: [String] = []
             update(id) {
@@ -450,12 +451,18 @@ final class AppModel: ObservableObject {
         if self.meeting(id)?.session.deleteAudio == true {
             AudioStore.delete(meeting.folder)
         } else {
-            status = "Compressing audio…"
+            report(id, .compress, nil)
             let folder = meeting.folder
             do { try await Task.detached { try AudioStore.compress(folder) }.value }
             catch { message = "Audio kept uncompressed: \(error.localizedDescription)" }
         }
         objectWillChange.send()
+    }
+
+    private func report(_ id: String, _ step: TranscriptionStep, _ fraction: Double?) {
+        guard var next = progress, next.meetingID == id else { return }
+        next.report(step, fraction: fraction)
+        if next != progress { progress = next }   // don't redraw the app for nothing
     }
 
     /// Changes one line of a transcript by hand.

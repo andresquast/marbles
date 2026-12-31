@@ -13,7 +13,7 @@ struct ContentView: View {
                 List(selection: $model.selection) {
                     Section("Meetings") {
                         ForEach(model.found) { meeting in
-                            MeetingRow(meeting: meeting, busy: model.queued.contains(meeting.id),
+                            MeetingRow(meeting: meeting, busy: model.queued.contains(meeting.id), progress: model.progress,
                                        live: model.recordingID == meeting.id,
                                        match: model.search.isEmpty ? nil : meeting.session.match(model.search.trimmingCharacters(in: .whitespaces)))
                                 .tag(meeting.id)
@@ -291,6 +291,12 @@ struct LiveRecording: View {
             .tint(Theme.record)
             .controlSize(.large)
             .disabled(model.working)
+            if model.working {
+                HStack(spacing: Space.s) {
+                    ProgressView().controlSize(.small)
+                    Notice(text: "Saving the recording…")
+                }
+            }
             shots
         }
     }
@@ -375,6 +381,7 @@ struct LiveRecording: View {
 struct MeetingRow: View {
     let meeting: Meeting
     let busy: Bool
+    var progress: TranscriptionProgress?
     let live: Bool
     let match: String?
 
@@ -382,7 +389,8 @@ struct MeetingRow: View {
         HStack(spacing: Space.s) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(meeting.session.title).fontWeight(.medium).lineLimit(1)
-                Text("\(meeting.session.date.formatted(date: .abbreviated, time: .shortened)) · \(state)")
+                // While transcribing, the date makes way for how it is going.
+                Text(busy && !live ? activity : "\(meeting.session.date.formatted(date: .abbreviated, time: .shortened)) · \(state)")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 if let match { Text(match).font(.caption).lineLimit(2) }
             }
@@ -402,9 +410,13 @@ struct MeetingRow: View {
         }
     }
 
+    private var activity: String {
+        guard let progress, progress.meetingID == meeting.id else { return "Waiting to transcribe" }
+        return ["Transcribing", progress.left].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var state: String {
         if live { return "Recording" }
-        if busy { return "Transcribing" }
         if meeting.session.problem != nil { return "Needs attention" }
         return meeting.session.transcribed ? Transcript.stamp(meeting.session.duration) : "Not transcribed"
     }
@@ -520,12 +532,7 @@ struct MeetingDetail: View {
     }
 
     @ViewBuilder private var status: some View {
-        if busy {
-            HStack {
-                ProgressView().controlSize(.small)
-                Text(model.status.isEmpty ? "Waiting…" : model.status)
-            }
-        }
+        if busy { transcribing }
         if let problem = meeting.session.problem { Notice(text: problem, kind: .warning) }
         if model.summarizing.contains(meeting.id) {
             HStack(spacing: Space.s) {
@@ -539,9 +546,45 @@ struct MeetingDetail: View {
                     DisclosureGroup("Wrong speakers or language?") { transcription.padding(.top, Space.s) }
                         .foregroundStyle(.secondary)
                 }
-            } else {
+            } else if !busy {
                 transcription
             }
+        }
+    }
+
+    /// Every step that will run, ticked off as it really finishes.
+    private var transcribing: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            if let progress = model.progress, progress.meetingID == meeting.id {
+                let current = progress.steps.firstIndex(of: progress.current) ?? 0
+                ForEach(Array(progress.steps.enumerated()), id: \.element) { index, step in
+                    HStack(spacing: Space.s) {
+                        Group {
+                            if index < current {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                            } else if index == current {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "circle").foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: Space.l, height: Space.l)
+                        Text(step.title(inPerson: meeting.session.isInPerson))
+                            .foregroundStyle(index == current ? Color.primary : Color.secondary)
+                        if index == current, let left = progress.left {
+                            Text(left).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(index < current ? "Done" : index == current ? "In progress" : "Not started")
+                }
+            } else {
+                HStack(spacing: Space.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for the meeting ahead of it to finish…")
+                }
+            }
+            Notice(text: "You can read other meetings or record a new one meanwhile.")
         }
     }
 
@@ -916,10 +959,12 @@ struct ShotView: View {
         VStack(alignment: .leading, spacing: Space.xs) {
             Label(label, systemImage: icon).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             if let image = Self.load(url) {
-                Image(nsImage: image).resizable().scaledToFit()
-                    .hairline()
-                    .onTapGesture { NSWorkspace.shared.open(url) }
-                    .help("Open full size")
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(nsImage: image).resizable().scaledToFit().hairline()
+                }
+                .buttonStyle(.plain)
+                .help("Open full size")
+                .accessibilityLabel("Open \(label) full size")
             }
         }
     }
